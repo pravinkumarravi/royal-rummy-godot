@@ -1,0 +1,164 @@
+name: Build Royal Rummy (All Platforms)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  GODOT_TEMPLATE_DIR: "4.8.stable"
+
+jobs:
+  test:
+    name: Run RummyRules Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Godot 4.8
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: "4.8.0"
+          use-dotnet: false
+          include-templates: false
+
+      - name: Import Project & Run Unit Tests
+        run: |
+          godot --headless --import --quit
+          godot --headless --script res://scripts/tests/test_rummy_rules.gd
+
+  build-linux-windows-web:
+    name: Build ${{ matrix.name }}
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            preset: "Windows Desktop"
+            out_dir: builds/windows
+            artifact: royal-rummy-windows
+          - name: Linux
+            preset: "Linux"
+            out_dir: builds/linux
+            artifact: royal-rummy-linux
+          - name: Web
+            preset: "Web"
+            out_dir: builds/web
+            artifact: royal-rummy-web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Godot 4.8 with Templates
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: "4.8.0"
+          use-dotnet: false
+          include-templates: true
+
+      - name: Export ${{ matrix.name }}
+        run: |
+          mkdir -p ${{ matrix.out_dir }}
+          godot --headless --import --quit
+          godot --headless --export-release "${{ matrix.preset }}"
+
+      - name: Upload ${{ matrix.name }} Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.out_dir }}
+
+  build-android:
+    name: Build Android APK
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Build Tools & Create Debug Keystore
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          keytool -genkey -v -keystore "$HOME/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RoyalRummy,O=Android,C=US"
+
+      - name: Setup Godot 4.8 with Templates
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: "4.8.0"
+          use-dotnet: false
+          include-templates: true
+
+      - name: Configure Godot Android Editor Settings & Export APK
+        run: |
+          mkdir -p ~/.config/godot builds/android
+          cat <<EOF > ~/.config/godot/editor_settings-4.8.tres
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_SDK_ROOT"
+          export/android/debug_keystore = "$HOME/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+          godot --headless --import --quit
+          godot --headless --export-debug "Android" builds/android/RoyalRummy.apk
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: royal-rummy-android
+          path: builds/android/RoyalRummy.apk
+
+  build-apple:
+    name: Build ${{ matrix.name }}
+    needs: test
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            preset: "macOS"
+            out_dir: builds/macos
+            artifact: royal-rummy-macos
+          - name: iOS
+            preset: "iOS"
+            out_dir: builds/ios
+            artifact: royal-rummy-ios
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Godot 4.8 with Templates
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: "4.8.0"
+          use-dotnet: false
+          include-templates: true
+
+      - name: Export ${{ matrix.name }}
+        run: |
+          mkdir -p ${{ matrix.out_dir }}
+          godot --headless --import --quit
+          godot --headless --export-release "${{ matrix.preset }}"
+
+      - name: Upload ${{ matrix.name }} Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.out_dir }}
