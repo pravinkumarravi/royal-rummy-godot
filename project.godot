@@ -19,6 +19,7 @@ config/features=PackedStringArray("4.8", "Mobile")
 
 GameState="*res://scripts/autoload/game_state.gd"
 AudioManager="*res://scripts/autoload/audio_manager.gd"
+FirebaseService="*res://scripts/autoload/firebase_service.gd"
 
 [display]
 

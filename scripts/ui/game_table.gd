@@ -68,7 +68,9 @@ var _toast_tween: Tween
 var _pause_modal: ColorRect
 var _summary_modal: ColorRect
 var _summary_title: Label
-var _summary_body: RichTextLabel
+var _summary_db_badge: Label
+var _summary_table_vbox: VBoxContainer
+var _summary_log_lbl: Label
 var _confetti: CPUParticles2D
 
 const AI_NAMES := ["Elena", "Viktor", "Aria"]
@@ -76,6 +78,17 @@ const AI_NAMES := ["Elena", "Viktor", "Aria"]
 func _ready() -> void:
 	_build_ui()
 	_connect_signals()
+	FirebaseService.game_log_saved.connect(func(doc_id: String):
+		if _summary_db_badge:
+			_summary_db_badge.text = "  Saved to Cloud DB ✓  "
+		if _summary_log_lbl:
+			_summary_log_lbl.text = "Cloud DB Log #%s • Table %s • Round %d • Winner: %s" % [
+				doc_id,
+				GameState.active_table_id if not GameState.active_table_id.is_empty() else "SOLO",
+				_round_num,
+				_players[_winner_idx]["name"] if _winner_idx >= 0 else "-"
+			]
+	)
 	_init_match()
 
 func _process(delta: float) -> void:
@@ -148,9 +161,10 @@ func _init_match() -> void:
 	})
 
 	for i in range(1, _player_count):
+		var p_name: String = GameState.active_online_players[i] if i < GameState.active_online_players.size() else AI_NAMES[(i - 1) % AI_NAMES.size()]
 		_players.append({
 			"id": i,
-			"name": AI_NAMES[(i - 1) % AI_NAMES.size()],
+			"name": p_name,
 			"is_human": false,
 			"groups": [],
 			"submitted": false,
@@ -605,20 +619,95 @@ func _finalize_round() -> void:
 	_show_round_summary(human_won, human_chip_delta)
 
 func _show_round_summary(human_won: bool, chip_delta: int) -> void:
-	var winner_name: String = _players[_winner_idx]["name"]
-	_summary_title.text = "ROUND %d COMPLETE — %s" % [_round_num, "VICTORY!" if human_won else "%s WINS" % winner_name.to_upper()]
+	_summary_title.text = "👑  FINAL PLAYER TABLE — ROUND %d" % _round_num
+	_summary_db_badge.text = "  Saving to Cloud DB...  "
 
-	var lines: PackedStringArray = []
-	lines.append("[center]%s[/center]\n" % ("You declared with 0 Deadwood!" if human_won else "%s finished the round." % winner_name))
+	for child in _summary_table_vbox.get_children():
+		child.queue_free()
 
-	for i in range(_players.size()):
-		var p: Dictionary = _players[i]
-		var badge := "🏆 WINNER" if i == _winner_idx else "Submitted ✓"
-		var delta := "+%d 🪙" % chip_delta if (i == 0 and human_won) else ("-%d 🪙" % (p["last_penalty"] * 25) if i != _winner_idx else "+%d 🪙" % chip_delta)
-		lines.append("[b]%s[/b]  •  %s  •  Deadwood: [b]%d pts[/b]  •  %s" % [p["name"], badge, p["last_penalty"], delta])
+	# Header Row
+	_summary_table_vbox.add_child(_make_table_row(["RANK", "PLAYER", "STATUS", "HAND SUMMARY", "DEADWOOD", "CHIPS"], true, false))
 
-	_summary_body.text = "\n".join(lines)
+	# Sort players by rank (winner first, then lowest deadwood penalty)
+	var ranked := _players.duplicate()
+	ranked.sort_custom(func(a, b):
+		if a["id"] == _winner_idx:
+			return true
+		if b["id"] == _winner_idx:
+			return false
+		return a["last_penalty"] < b["last_penalty"]
+	)
+
+	var log_players: Array = []
+	for rank_idx in range(ranked.size()):
+		var p: Dictionary = ranked[rank_idx]
+		var is_winner: bool = (p["id"] == _winner_idx)
+		var rank_str := "#1 🏆" if is_winner else "#%d" % (rank_idx + 1)
+		var status_str := "Winner (Declared)" if is_winner else ("Submitted ✓" if p["submitted"] else "Auto-Submitted")
+		var summary_str := "Pure ✓ • Seq ✓ • Set ✓" if is_winner else ("%d pts left" % p["last_penalty"])
+		if not is_winner and _mode == "indian":
+			var ev := RummyRules.evaluate_indian_hand(p["groups"], _wild_rank)
+			summary_str = "%s • %d pts" % ["Pure ✓" if ev["pure_count"] > 0 else "No Pure Seq", p["last_penalty"]]
+		var dw_str := "%d pts" % p["last_penalty"]
+		var delta_val: int = chip_delta if (p["id"] == 0 and human_won) else (-int(p["last_penalty"]) * 25 if not is_winner else chip_delta)
+		var chip_str := "+%d 🪙" % delta_val if delta_val >= 0 else "%d 🪙" % delta_val
+		_summary_table_vbox.add_child(_make_table_row([rank_str, p["name"], status_str, summary_str, dw_str, chip_str], false, is_winner))
+		log_players.append({
+			"name": p["name"],
+			"rank": rank_idx + 1,
+			"status": status_str,
+			"deadwood": int(p["last_penalty"]),
+			"chip_delta": delta_val
+		})
+
+	_summary_log_lbl.text = "Recent Game Log: Round %d • Winner: %s • Syncing to Firestore..." % [_round_num, _players[_winner_idx]["name"]]
 	_summary_modal.visible = true
+
+	FirebaseService.save_game_log({
+		"table_id": GameState.active_table_id if not GameState.active_table_id.is_empty() else "SOLO",
+		"mode": _mode,
+		"round": _round_num,
+		"winner": _players[_winner_idx]["name"],
+		"players": log_players
+	})
+
+func _make_table_row(cols: Array[String], is_header: bool, highlight_winner: bool) -> PanelContainer:
+	var row_panel := PanelContainer.new()
+	var bg_col := Color(0.06, 0.22, 0.15, 0.65) if is_header else (Color(0.92, 0.70, 0.03, 0.16) if highlight_winner else Color(0.03, 0.12, 0.08, 0.55))
+	var b_col := UITheme.COL_GOLD if highlight_winner else Color(0.918, 0.702, 0.031, 0.22)
+	row_panel.add_theme_stylebox_override("panel", UITheme.make_pill_style(bg_col, b_col, 10, 1))
+
+	var pad := MarginContainer.new()
+	pad.add_theme_constant_override("margin_left", 14)
+	pad.add_theme_constant_override("margin_right", 14)
+	pad.add_theme_constant_override("margin_top", 8)
+	pad.add_theme_constant_override("margin_bottom", 8)
+	row_panel.add_child(pad)
+
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	pad.add_child(h)
+
+	var weights := [0.6, 1.0, 1.2, 1.6, 0.8, 0.9]
+	for i in range(cols.size()):
+		var lbl := Label.new()
+		lbl.text = cols[i]
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.size_flags_stretch_ratio = weights[i]
+		lbl.add_theme_font_size_override("font_size", 11 if is_header else 13)
+		if is_header:
+			lbl.add_theme_color_override("font_color", UITheme.COL_GOLD_BRIGHT)
+		elif highlight_winner:
+			lbl.add_theme_color_override("font_color", UITheme.COL_GOLD_BRIGHT if i in [0, 1, 5] else UITheme.COL_TEXT_LIGHT)
+		elif i == 5:
+			lbl.add_theme_color_override("font_color", Color("#F87171") if cols[i].begins_with("-") else UITheme.COL_EMERALD)
+		else:
+			lbl.add_theme_color_override("font_color", UITheme.COL_TEXT_LIGHT)
+		if i >= 4:
+			lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		h.add_child(lbl)
+
+	return row_panel
 
 # ==============================================================================
 # HELPERS
@@ -1287,71 +1376,95 @@ func _build_toast_and_modals() -> void:
 	)
 	p_vbox.add_child(menu_b)
 
-	# Round Summary Modal
+	# Final Player Table Modal
 	_summary_modal = ColorRect.new()
-	_summary_modal.color = Color(0, 0, 0, 0.78)
+	_summary_modal.color = Color(0, 0, 0, 0.80)
 	_summary_modal.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_summary_modal.visible = false
 	add_child(_summary_modal)
 
 	var s_panel := PanelContainer.new()
 	s_panel.set_anchors_preset(Control.PRESET_CENTER)
-	s_panel.offset_left = -360
-	s_panel.offset_top = -220
-	s_panel.offset_right = 360
-	s_panel.offset_bottom = 220
+	s_panel.offset_left = -460
+	s_panel.offset_top = -255
+	s_panel.offset_right = 460
+	s_panel.offset_bottom = 255
 	s_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.COL_PANEL_MODAL, UITheme.COL_GOLD, 22, 1))
 	_summary_modal.add_child(s_panel)
 
 	var s_pad := MarginContainer.new()
 	s_pad.add_theme_constant_override("margin_left", 28)
 	s_pad.add_theme_constant_override("margin_right", 28)
-	s_pad.add_theme_constant_override("margin_top", 24)
-	s_pad.add_theme_constant_override("margin_bottom", 24)
+	s_pad.add_theme_constant_override("margin_top", 22)
+	s_pad.add_theme_constant_override("margin_bottom", 22)
 	s_panel.add_child(s_pad)
 
 	var s_vbox := VBoxContainer.new()
 	s_vbox.add_theme_constant_override("separation", 14)
 	s_pad.add_child(s_vbox)
 
+	var s_head := HBoxContainer.new()
+	s_vbox.add_child(s_head)
+
 	_summary_title = Label.new()
-	_summary_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_summary_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_summary_title.add_theme_font_size_override("font_size", 24)
 	_summary_title.add_theme_color_override("font_color", UITheme.COL_GOLD_BRIGHT)
-	s_vbox.add_child(_summary_title)
+	s_head.add_child(_summary_title)
 
-	_summary_body = RichTextLabel.new()
-	_summary_body.bbcode_enabled = true
-	_summary_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_summary_body.add_theme_font_size_override("normal_font_size", 15)
-	_summary_body.add_theme_color_override("default_color", UITheme.COL_TEXT_LIGHT)
-	s_vbox.add_child(_summary_body)
+	_summary_db_badge = Label.new()
+	_summary_db_badge.add_theme_font_size_override("font_size", 12)
+	_summary_db_badge.add_theme_color_override("font_color", Color("#D1FAE5"))
+	_summary_db_badge.add_theme_stylebox_override("normal", UITheme.make_pill_style(Color(0.06, 0.45, 0.3, 0.85), Color("#34D399"), 12))
+	s_head.add_child(_summary_db_badge)
 
-	var s_btns := HBoxContainer.new()
-	s_btns.alignment = BoxContainer.ALIGNMENT_CENTER
-	s_btns.add_theme_constant_override("separation", 14)
-	s_vbox.add_child(s_btns)
+	_summary_table_vbox = VBoxContainer.new()
+	_summary_table_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_summary_table_vbox.add_theme_constant_override("separation", 8)
+	s_vbox.add_child(_summary_table_vbox)
+
+	var s_bottom := HBoxContainer.new()
+	s_bottom.add_theme_constant_override("separation", 14)
+	s_vbox.add_child(s_bottom)
+
+	var log_panel := PanelContainer.new()
+	log_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	log_panel.add_theme_stylebox_override("panel", UITheme.make_pill_style(Color(0.04, 0.14, 0.10, 0.9), UITheme.COL_GOLD_BORDER, 12))
+	s_bottom.add_child(log_panel)
+
+	var log_pad := MarginContainer.new()
+	log_pad.add_theme_constant_override("margin_left", 14)
+	log_pad.add_theme_constant_override("margin_right", 14)
+	log_pad.add_theme_constant_override("margin_top", 8)
+	log_pad.add_theme_constant_override("margin_bottom", 8)
+	log_panel.add_child(log_pad)
+
+	_summary_log_lbl = Label.new()
+	_summary_log_lbl.add_theme_font_size_override("font_size", 12)
+	_summary_log_lbl.add_theme_color_override("font_color", UITheme.COL_TEXT_CREAM)
+	_summary_log_lbl.clip_text = true
+	log_pad.add_child(_summary_log_lbl)
 
 	var exit_b := Button.new()
-	exit_b.text = "Exit to Menu"
-	exit_b.custom_minimum_size = Vector2(180, 48)
+	exit_b.text = "MAIN MENU"
+	exit_b.custom_minimum_size = Vector2(140, 48)
 	UITheme.apply_glass_button(exit_b, false, 14)
 	exit_b.pressed.connect(func():
 		AudioManager.play_sfx("button_click")
 		get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
 	)
-	s_btns.add_child(exit_b)
+	s_bottom.add_child(exit_b)
 
 	var next_b := Button.new()
-	next_b.text = "NEXT ROUND"
-	next_b.custom_minimum_size = Vector2(220, 48)
+	next_b.text = "PLAY AGAIN"
+	next_b.custom_minimum_size = Vector2(180, 48)
 	UITheme.apply_gold_button(next_b, 16)
 	next_b.pressed.connect(func():
 		AudioManager.play_sfx("button_click")
 		_round_num += 1
 		_start_round()
 	)
-	s_btns.add_child(next_b)
+	s_bottom.add_child(next_b)
 
 	_confetti = CPUParticles2D.new()
 	_confetti.position = Vector2(640, 120)

@@ -14,6 +14,8 @@ var last_daily_bonus_day: int = -1
 var selected_mode: String = "indian" # "indian" or "classic"
 var selected_player_count: int = 4 # 2, 3, 4
 var selected_difficulty: String = "pro" # "casual", "pro", "master"
+var active_table_id: String = ""
+var active_online_players: Array[String] = []
 
 func _ready() -> void:
 	load_data()

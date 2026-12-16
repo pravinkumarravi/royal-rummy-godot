@@ -223,14 +223,31 @@ func _build_ui() -> void:
 		diff_hbox.add_child(b)
 		_diff_btns[key] = b
 
-	# Primary PLAY NOW CTA
+	# Primary PLAY & MULTIPLAYER CTAs
+	var cta_hbox := HBoxContainer.new()
+	cta_hbox.add_theme_constant_override("separation", 12)
+	cfg_vbox.add_child(cta_hbox)
+
 	var play_btn := Button.new()
-	play_btn.text = "PLAY NOW"
-	play_btn.custom_minimum_size = Vector2(0, 58)
-	play_btn.add_theme_font_size_override("font_size", 20)
-	UITheme.apply_gold_button(play_btn, 28)
+	play_btn.text = "PLAY SOLO"
+	play_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	play_btn.custom_minimum_size = Vector2(0, 56)
+	play_btn.add_theme_font_size_override("font_size", 17)
+	UITheme.apply_emerald_button(play_btn, 26)
 	play_btn.pressed.connect(_on_play_pressed)
-	cfg_vbox.add_child(play_btn)
+	cta_hbox.add_child(play_btn)
+
+	var mp_btn := Button.new()
+	mp_btn.text = "JOIN ONLINE TABLE"
+	mp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mp_btn.custom_minimum_size = Vector2(0, 56)
+	mp_btn.add_theme_font_size_override("font_size", 17)
+	UITheme.apply_gold_button(mp_btn, 26)
+	mp_btn.pressed.connect(func():
+		AudioManager.play_sfx("button_click")
+		get_tree().change_scene_to_file("res://scenes/multiplayer_lobby.tscn")
+	)
+	cta_hbox.add_child(mp_btn)
 
 	# 3. Bottom Secondary Action Row
 	var bottom_hbox := HBoxContainer.new()
