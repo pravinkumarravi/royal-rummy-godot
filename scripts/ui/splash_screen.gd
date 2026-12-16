@@ -130,7 +130,7 @@ func _build_ui() -> void:
 	bottom_vbox.add_child(_progress_bar)
 
 	var ver := Label.new()
-	ver.text = "v1.0.0"
+	ver.text = "v0.0.1"
 	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ver.add_theme_font_size_override("font_size", 12)
 	ver.add_theme_color_override("font_color", Color(0.8, 0.85, 0.8, 0.55))

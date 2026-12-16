@@ -1,4 +1,4 @@
-name: Build Royal Rummy (All Platforms)
+name: Build & Release Royal Rummy
 
 on:
   push:
@@ -8,9 +8,8 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
-env:
-  GODOT_VERSION: "4.8-stable"
-  GODOT_TEMPLATE_DIR: "4.8.stable"
+permissions:
+  contents: write
 
 jobs:
   test:
@@ -89,13 +88,14 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android Build Tools & Create Debug Keystore
         run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMGR="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           keytool -genkey -v -keystore "$HOME/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RoyalRummy,O=Android,C=US"
+          echo "ANDROID_SDK_DIR=$SDK_DIR" >> "$GITHUB_ENV"
 
       - name: Setup Godot 4.8 with Templates
         uses: chickensoft-games/setup-godot@v2
@@ -110,7 +110,7 @@ jobs:
           cat <<EOF > ~/.config/godot/editor_settings-4.8.tres
           [gd_resource type="EditorSettings" format=3]
           [resource]
-          export/android/android_sdk_path = "$ANDROID_SDK_ROOT"
+          export/android/android_sdk_path = "$ANDROID_SDK_DIR"
           export/android/debug_keystore = "$HOME/debug.keystore"
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
@@ -135,10 +135,12 @@ jobs:
           - name: macOS
             preset: "macOS"
             out_dir: builds/macos
+            export_file: builds/macos/RoyalRummy.zip
             artifact: royal-rummy-macos
           - name: iOS
             preset: "iOS"
             out_dir: builds/ios
+            export_file: builds/ios/RoyalRummy.xcodeproj
             artifact: royal-rummy-ios
     steps:
       - name: Checkout
@@ -155,10 +157,64 @@ jobs:
         run: |
           mkdir -p ${{ matrix.out_dir }}
           godot --headless --import --quit
-          godot --headless --export-release "${{ matrix.preset }}"
+          godot --headless --export-release "${{ matrix.preset }}" "${{ matrix.export_file }}"
 
       - name: Upload ${{ matrix.name }} Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.out_dir }}
+
+  release:
+    name: Create GitHub Release
+    needs: [ test, build-linux-windows-web, build-android, build-apple ]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout with Tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute Next Version (starting at v0.0.1)
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            git fetch --tags --force
+            LATEST=$(git tag -l 'v0.0.*' --sort=-v:refname | head -n 1 || true)
+            if [ -z "$LATEST" ]; then
+              TAG="v0.0.1"
+            else
+              PATCH="${LATEST#v0.0.}"
+              NEXT_PATCH=$((PATCH + 1))
+              TAG="v0.0.${NEXT_PATCH}"
+            fi
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Releasing $TAG"
+
+      - name: Download All Platform Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Package Release Assets
+        run: |
+          mkdir -p dist
+          cp release-artifacts/royal-rummy-android/RoyalRummy.apk dist/RoyalRummy-${{ steps.version.outputs.tag }}-android.apk
+          (cd release-artifacts/royal-rummy-windows && zip -r "../../dist/RoyalRummy-${{ steps.version.outputs.tag }}-windows.zip" .)
+          (cd release-artifacts/royal-rummy-linux && zip -r "../../dist/RoyalRummy-${{ steps.version.outputs.tag }}-linux.zip" .)
+          (cd release-artifacts/royal-rummy-web && zip -r "../../dist/RoyalRummy-${{ steps.version.outputs.tag }}-web.zip" .)
+          cp release-artifacts/royal-rummy-macos/RoyalRummy.zip "dist/RoyalRummy-${{ steps.version.outputs.tag }}-macos.zip"
+          (cd release-artifacts/royal-rummy-ios && zip -r "../../dist/RoyalRummy-${{ steps.version.outputs.tag }}-ios-xcode.zip" .)
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "Royal Rummy ${{ steps.version.outputs.tag }}"
+          generate_release_notes: true
+          files: dist/*
