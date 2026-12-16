@@ -134,11 +134,13 @@ jobs:
         include:
           - name: macOS
             preset: "macOS"
+            cmd: "--export-release"
             out_dir: builds/macos
             export_file: builds/macos/RoyalRummy.zip
             artifact: royal-rummy-macos
           - name: iOS
             preset: "iOS"
+            cmd: "--export-debug"
             out_dir: builds/ios
             export_file: builds/ios/RoyalRummy.xcodeproj
             artifact: royal-rummy-ios
@@ -157,7 +159,7 @@ jobs:
         run: |
           mkdir -p ${{ matrix.out_dir }}
           godot --headless --import --quit
-          godot --headless --export-release "${{ matrix.preset }}" "${{ matrix.export_file }}"
+          godot --headless ${{ matrix.cmd }} "${{ matrix.preset }}" "${{ matrix.export_file }}"
 
       - name: Upload ${{ matrix.name }} Artifact
         uses: actions/upload-artifact@v4
