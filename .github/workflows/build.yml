@@ -163,6 +163,10 @@ jobs:
             godot --headless --export-debug "iOS" "${{ matrix.export_file }}" || true
             test -d "${{ matrix.export_file }}"
             xcodebuild -project "${{ matrix.export_file }}" -scheme RoyalRummy -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" SYMROOT="$(pwd)/builds/ios/out" build
+            mkdir -p builds/ios/ipa/Payload
+            cp -R builds/ios/out/Release-iphoneos/RoyalRummy.app builds/ios/ipa/Payload/
+            (cd builds/ios/ipa && zip -r ../RoyalRummy.ipa Payload)
+            ls -lh builds/ios/RoyalRummy.ipa
           else
             godot --headless ${{ matrix.cmd }} "${{ matrix.preset }}" "${{ matrix.export_file }}"
           fi
@@ -216,7 +220,7 @@ jobs:
           (cd release-artifacts/royal-rummy-linux && zip -r "../../dist/RoyalRummy-${{ steps.version.outputs.tag }}-linux.zip" .)
           (cd release-artifacts/royal-rummy-web && zip -r "../../dist/RoyalRummy-${{ steps.version.outputs.tag }}-web.zip" .)
           cp release-artifacts/royal-rummy-macos/RoyalRummy.zip "dist/RoyalRummy-${{ steps.version.outputs.tag }}-macos.zip"
-          (cd release-artifacts/royal-rummy-ios && zip -r "../../dist/RoyalRummy-${{ steps.version.outputs.tag }}-ios-xcode.zip" .)
+          cp release-artifacts/royal-rummy-ios/RoyalRummy.ipa "dist/RoyalRummy-${{ steps.version.outputs.tag }}-ios.ipa"
           ls -lh dist/
 
       - name: Publish GitHub Release
