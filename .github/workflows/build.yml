@@ -159,7 +159,13 @@ jobs:
         run: |
           mkdir -p ${{ matrix.out_dir }}
           godot --headless --import --quit
-          godot --headless ${{ matrix.cmd }} "${{ matrix.preset }}" "${{ matrix.export_file }}"
+          if [ "${{ matrix.name }}" = "iOS" ]; then
+            godot --headless --export-debug "iOS" "${{ matrix.export_file }}" || true
+            test -d "${{ matrix.export_file }}"
+            xcodebuild -project "${{ matrix.export_file }}" -scheme RoyalRummy -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" SYMROOT="$(pwd)/builds/ios/out" build
+          else
+            godot --headless ${{ matrix.cmd }} "${{ matrix.preset }}" "${{ matrix.export_file }}"
+          fi
 
       - name: Upload ${{ matrix.name }} Artifact
         uses: actions/upload-artifact@v4
